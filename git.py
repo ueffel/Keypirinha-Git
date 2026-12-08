@@ -20,7 +20,6 @@ class Git(kp.Plugin):
     COMMAND_CMD_ALL = "cmd_all"
     COMMAND_RENAME = "rename"
     COMMAND_COPY_PATH = "copy_path"
-    ARGS_TOP_LEVEL = "rev-parse --show-toplevel"
 
     def __init__(self):
         super().__init__()
@@ -163,22 +162,26 @@ class Git(kp.Plugin):
         self.dbg("file_patterns", self._file_patterns)
 
     def _scan_path(self, path, depth, max_depth, excludes=[]):
-        if max_depth >= 0 and depth-1 > max_depth:
+        self.dbg("scan_path", depth, path)
+        if max_depth >= 0 and depth > max_depth:
+            return
+        if not os.path.exists(path):
             return
         for exclude in excludes:
             filter = filefilter.create_filter(exclude)
             if filter.match(path):
                 return
 
+        check_path = os.path.join(path, ".git")
+        if os.path.isdir(check_path):
+            yield path
+            return "done"
+
         for dir in os.listdir(path):
             dir_path = os.path.join(path, dir)
             if not os.path.isdir(dir_path):
                 continue
-            if dir == ".git":
-                yield dir_path
-                break
-            for dir2 in self._scan_path(dir_path, depth+1, max_depth, excludes):
-                yield dir2
+            yield from self._scan_path(dir_path, depth+1, max_depth, excludes)
 
     def _rescan(self):
         self.info("Rescanning", len(self._scan_paths), "scan paths for repositories...")
@@ -195,20 +198,18 @@ class Git(kp.Plugin):
                 else:
                     excludes = []
                 for entry in self._scan_path(path, 0, scan_path["depth"], excludes):
-                    git_repo = self._get_top_level(os.path.dirname(entry))
-                    if git_repo:
-                        scan_path_repos.append(GitRepo("{}: {}".format(scan_path["name"], os.path.basename(git_repo)), git_repo))
+                    scan_path_repos.append(GitRepo("{}: {}".format(scan_path["name"], os.path.basename(entry)), entry))
             git_repos.extend(scan_path_repos)
             elapsed = time.time() - start_time_scan_path
             self.info('Found {} git repositories in "{}" in {:0.1f} seconds'.format(len(scan_path_repos),
                                                                                     scan_path["name"],
                                                                                     elapsed))
 
-        self.dbg(git_repos)
+        self.dbg("all repos:", git_repos)
         for repo in self._git_repos:
             if repo not in git_repos:
                 remove_repos.append(repo)
-        self.dbg(remove_repos)
+        self.dbg("removed:", remove_repos)
         removed = 0
         for repo in remove_repos:
             self._git_repos.remove(repo)
@@ -219,7 +220,7 @@ class Git(kp.Plugin):
                 self._git_repos.append(repo)
                 added += 1
 
-        self.dbg(self._git_repos)
+        self.dbg("repos now:", self._git_repos)
         self._save_repos()
 
         elapsed = time.time() - start_time
@@ -229,26 +230,6 @@ class Git(kp.Plugin):
         cache_path = self.get_package_cache_path(True)
         with open(os.path.join(cache_path, "repos.json"), "w") as repos:
             json.dump(self._git_repos, repos, indent=4, sort_keys=True, cls=GitRepoEncoder)
-
-    def _get_top_level(self, dir):
-        self.dbg("get_top_level", dir)
-        if not os.path.exists(dir):
-            return ""
-        if not os.path.isdir(dir):
-            cwd = os.path.dirname(dir)
-        else:
-            cwd = dir
-
-        command = '"{}" {}'.format(self._git_path, self.ARGS_TOP_LEVEL)
-        startupinfo = subprocess.STARTUPINFO()
-        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        proc = subprocess.run(command, cwd=cwd, stdout=subprocess.PIPE, startupinfo=startupinfo)
-        if proc.returncode == 0:
-            return os.path.normpath(proc.stdout.decode().rstrip("\r\n"))
-        else:
-            self.dbg("command returned", proc.returncode, "for", cwd)
-
-        return None
 
     def on_catalog(self):
         cache_path = self.get_package_cache_path(False)
@@ -463,7 +444,6 @@ class Git(kp.Plugin):
                 self.dbg(cmd)
                 self._run_command(cmd.cmd, cmd.args, cmd.internal, repo.path)
         elif item.category() == kp.ItemCategory.FILE:
-            self.info("execute file", action, item)
             if action is None or action.name() == "open":
                 cmd = eval(item.data_bag())
                 kpu.shell_execute(cmd.cmd, args=item.raw_args(), working_dir=cmd.cwd)

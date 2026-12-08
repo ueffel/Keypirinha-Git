@@ -3,7 +3,7 @@
 This is a package that extends the fast keystroke launcher keypirinha
 (<http://keypirinha.com/>). It provides configurable commands to run on your git
 repositories directly from keypirinha. For example: Opening the repository in
-your favorite Git GUI Client or development enviroment.
+your favorite Git GUI Client or development environment.
 
 ## Usage
 
