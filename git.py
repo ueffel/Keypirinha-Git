@@ -174,7 +174,7 @@ class Git(kp.Plugin):
 
         check_path = os.path.join(path, ".git")
         if os.path.isdir(check_path):
-            yield path
+            yield path[0].upper() + path[1:]
             return "done"
 
         for dir in os.listdir(path):
